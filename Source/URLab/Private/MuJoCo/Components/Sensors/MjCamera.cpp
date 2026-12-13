@@ -42,6 +42,20 @@
 #include "MuJoCo/Utils/MjOrientationUtils.h"
 #include "zmq.h"
 
+namespace
+{
+// MuJoCo's camera fovy is the VERTICAL field of view; Unreal's
+// USceneCaptureComponent2D::FOVAngle is HORIZONTAL. Convert using the
+// capture resolution's aspect ratio (4:3 until a resolution is known).
+float MjVerticalToHorizontalFovDeg(float VFovDeg, const TArray<int32>& Res)
+{
+	const float Aspect = (Res.Num() >= 2 && Res[0] > 0 && Res[1] > 0)
+		? static_cast<float>(Res[0]) / static_cast<float>(Res[1]) : 4.0f / 3.0f;
+	const float Half = FMath::DegreesToRadians(FMath::Clamp(VFovDeg, 1.0f, 179.0f)) * 0.5f;
+	return FMath::RadiansToDegrees(2.0f * FMath::Atan(FMath::Tan(Half) * Aspect));
+}
+} // namespace
+
 // ---------------------------------------------------------------------------
 // FCameraZmqWorker
 // ---------------------------------------------------------------------------
@@ -261,7 +275,7 @@ void UMjCamera::OnRegister()
 	Super::OnRegister();
 	if (CaptureComponent)
 	{
-		CaptureComponent->FOVAngle = fovy;
+		CaptureComponent->FOVAngle = MjVerticalToHorizontalFovDeg(fovy, resolution);
 	}
 }
 
@@ -587,7 +601,7 @@ void UMjCamera::SetStreamingEnabled(bool bEnable)
 		}
 		if (CaptureComponent)
 		{
-			CaptureComponent->FOVAngle = fovy;
+			CaptureComponent->FOVAngle = MjVerticalToHorizontalFovDeg(fovy, resolution);
 
 			// CRITICAL: SetVisibility(true) must be called to allow the component
 			// to dispatch scene capture updates. bHiddenInGame alone is not sufficient —
@@ -1007,6 +1021,6 @@ void UMjCamera::ImportFromXml(const FXmlNode* Node, const FMjCompilerSettings& C
 
 	if (CaptureComponent)
 	{
-		CaptureComponent->FOVAngle = fovy;
+		CaptureComponent->FOVAngle = MjVerticalToHorizontalFovDeg(fovy, resolution);
 	}
 }
