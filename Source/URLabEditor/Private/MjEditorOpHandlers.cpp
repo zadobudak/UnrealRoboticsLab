@@ -208,10 +208,9 @@ TSharedPtr<FJsonObject> HandleEnsureManager(const TSharedPtr<FJsonObject>& /*Req
 		return MakeJsonError(TEXT("no_world"), TEXT("editor world unavailable"));
 
 	AAMjManager* Existing = nullptr;
-	for (TActorIterator<AAMjManager> It(World); It; ++It)
+	if (TActorIterator<AAMjManager> It(World); It)   // first manager (UE 5.8: -Wunreachable-code-loop-increment)
 	{
 		Existing = *It;
-		break;
 	}
 	const bool bWasExisting = (Existing != nullptr);
 
@@ -554,7 +553,9 @@ TSharedPtr<FJsonObject> HandleBeginPie(const TSharedPtr<FJsonObject>& Req)
 	// the game thread; unbounded Wait() would hang the worker.
 	bool bQueued = false;
 	{
-		const double QueueDeadline = FPlatformTime::Seconds() + 10.0;
+		// atlas-sim: wait as long as the caller allows (was a fixed 10 s; a game
+		// thread busy compiling shaders after a render-look change took longer)
+		const double QueueDeadline = FPlatformTime::Seconds() + FMath::Max(10.0, TimeoutS);
 		while (FPlatformTime::Seconds() < QueueDeadline)
 		{
 			if (QueuedEvent->Wait(FTimespan::FromMilliseconds(50)))
@@ -573,7 +574,12 @@ TSharedPtr<FJsonObject> HandleBeginPie(const TSharedPtr<FJsonObject>& Req)
 			}
 		}
 	}
-	FPlatformProcess::ReturnSynchEventToPool(QueuedEvent);
+	// atlas-sim: only return the event when the game-thread task has fired it.
+	// Otherwise that task still holds the pointer and triggers it later; a
+	// pooled (freed or reused) event then crashed the editor (SIGSEGV in this
+	// lambda, UE 5.8). Leaking one event in that rare case is harmless.
+	if (bQueued)
+		FPlatformProcess::ReturnSynchEventToPool(QueuedEvent);
 	if (!bQueued)
 	{
 		TSharedPtr<FJsonObject> TimeoutReply = MakeShared<FJsonObject>();

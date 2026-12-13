@@ -994,12 +994,12 @@ TSharedPtr<FJsonObject> FURLabRpcDispatcher::HandleStep(const TSharedPtr<FJsonOb
 
 				FString CtlMode;
 				if ((*ArtObj)->TryGetStringField(TEXT("control_mode"), CtlMode))
-					TmpReq.PerArticulationControlMode.Add(Pair.Key, CtlMode);
+					TmpReq.PerArticulationControlMode.Add(FString(*Pair.Key), CtlMode);
 
 				const TArray<TSharedPtr<FJsonValue>>* CtrlList = nullptr;
 				if ((*ArtObj)->TryGetArrayField(TEXT("ctrl"), CtrlList) && CtrlList)
 				{
-					if (AMjArticulation* Art = Cast<AMjArticulation>(Mgr->GetArticulation(Pair.Key)))
+					if (AMjArticulation* Art = Cast<AMjArticulation>(Mgr->GetArticulation(FString(*Pair.Key))))
 					{
 						TArray<UMjActuator*> Acts = Art->GetActuators();
 						for (int32 i = 0; i < CtrlList->Num() && i < Acts.Num(); ++i)
@@ -1011,7 +1011,7 @@ TSharedPtr<FJsonObject> FURLabRpcDispatcher::HandleStep(const TSharedPtr<FJsonOb
 							FString Prefix = Art->GetName() + TEXT("_");
 							if (Local.StartsWith(Prefix))
 								Local = Local.Mid(Prefix.Len());
-							TmpReq.PerArticulationCtrl.FindOrAdd(Pair.Key).Add(
+							TmpReq.PerArticulationCtrl.FindOrAdd(FString(*Pair.Key)).Add(
 								{Local, (float)(*CtrlList)[i]->AsNumber()});
 						}
 					}
@@ -1066,7 +1066,7 @@ TSharedPtr<FJsonObject> FURLabRpcDispatcher::HandleStep(const TSharedPtr<FJsonOb
 					ECameraInclude E = ECameraInclude::Latest;
 					if (Mode.Equals(TEXT("sync"), ESearchCase::IgnoreCase))
 						E = ECameraInclude::Sync;
-					CameraSpec.Add(Kv.Key, E);
+					CameraSpec.Add(FString(*Kv.Key), E);
 				}
 			}
 		}
@@ -1137,6 +1137,12 @@ TSharedPtr<FJsonObject> FURLabRpcDispatcher::HandleStep(const TSharedPtr<FJsonOb
 
 			if (Mgr->PhysicsEngine->OnPostStep)
 				Mgr->PhysicsEngine->OnPostStep(m, d);
+
+			// Publish the pushed pose to the game thread now (CallbackMutex held, as the
+			// physics loop does). Without this the render snapshot only caught up at the
+			// physics loop's next wake-up (up to 100 ms in puppet mode), so the next game
+			// tick drew the previous pose.
+			Mgr->PhysicsEngine->PushRenderState();
 		}
 
 		TSharedPtr<FJsonObject> Reply = MakeShared<FJsonObject>();
@@ -1195,14 +1201,14 @@ TSharedPtr<FJsonObject> FURLabRpcDispatcher::HandleStep(const TSharedPtr<FJsonOb
 			FString CtlMode;
 			if ((*ArtObj)->TryGetStringField(TEXT("control_mode"), CtlMode))
 			{
-				Cmd->Request.PerArticulationControlMode.Add(Pair.Key, CtlMode);
+				Cmd->Request.PerArticulationControlMode.Add(FString(*Pair.Key), CtlMode);
 			}
 
 			const TArray<TSharedPtr<FJsonValue>>* CtrlList = nullptr;
 			if ((*ArtObj)->TryGetArrayField(TEXT("ctrl"), CtrlList) && CtrlList)
 			{
 				// Positional ctrl array: indexed in articulation actuator order.
-				if (AMjArticulation* Art = Cast<AMjArticulation>(Mgr->GetArticulation(Pair.Key)))
+				if (AMjArticulation* Art = Cast<AMjArticulation>(Mgr->GetArticulation(FString(*Pair.Key))))
 				{
 					TArray<UMjActuator*> Acts = Art->GetActuators();
 					for (int32 i = 0; i < CtrlList->Num() && i < Acts.Num(); ++i)
@@ -1214,7 +1220,7 @@ TSharedPtr<FJsonObject> FURLabRpcDispatcher::HandleStep(const TSharedPtr<FJsonOb
 						FString Prefix = Art->GetName() + TEXT("_");
 						if (LocalName.StartsWith(Prefix))
 							LocalName = LocalName.Mid(Prefix.Len());
-						Cmd->Request.PerArticulationCtrl.FindOrAdd(Pair.Key).Add(
+						Cmd->Request.PerArticulationCtrl.FindOrAdd(FString(*Pair.Key)).Add(
 							{LocalName, (float)(*CtrlList)[i]->AsNumber()});
 					}
 				}
@@ -1226,8 +1232,8 @@ TSharedPtr<FJsonObject> FURLabRpcDispatcher::HandleStep(const TSharedPtr<FJsonOb
 			{
 				for (auto& KV : (*CtrlMap)->Values)
 				{
-					Cmd->Request.PerArticulationCtrl.FindOrAdd(Pair.Key).Add(
-						{KV.Key, (float)KV.Value->AsNumber()});
+					Cmd->Request.PerArticulationCtrl.FindOrAdd(FString(*Pair.Key)).Add(
+						{FString(*KV.Key), (float)KV.Value->AsNumber()});
 				}
 			}
 
@@ -1235,13 +1241,13 @@ TSharedPtr<FJsonObject> FURLabRpcDispatcher::HandleStep(const TSharedPtr<FJsonOb
 			const TSharedPtr<FJsonObject>* XfrcMap = nullptr;
 			if ((*ArtObj)->TryGetObjectField(TEXT("xfrc_applied"), XfrcMap) && XfrcMap && XfrcMap->IsValid())
 			{
-				TMap<FString, TArray<double>>& BodyMap = Cmd->Request.PerArticulationXfrc.FindOrAdd(Pair.Key);
+				TMap<FString, TArray<double>>& BodyMap = Cmd->Request.PerArticulationXfrc.FindOrAdd(FString(*Pair.Key));
 				for (auto& KV : (*XfrcMap)->Values)
 				{
 					const TArray<TSharedPtr<FJsonValue>>* Arr = nullptr;
 					if (KV.Value->TryGetArray(Arr) && Arr && Arr->Num() == 6)
 					{
-						TArray<double>& Six = BodyMap.FindOrAdd(KV.Key);
+						TArray<double>& Six = BodyMap.FindOrAdd(FString(*KV.Key));
 						Six.SetNum(6);
 						for (int i = 0; i < 6; ++i)
 							Six[i] = (*Arr)[i]->AsNumber();
@@ -1827,7 +1833,7 @@ TSharedPtr<FJsonObject> FURLabRpcDispatcher::HandleReset(const TSharedPtr<FJsonO
 		{
 			for (auto& APair : (*PerArt)->Values)
 			{
-				AMjArticulation* Art = Mgr->GetArticulation(APair.Key);
+				AMjArticulation* Art = Mgr->GetArticulation(FString(*APair.Key));
 				if (!Art)
 					continue;
 				const TSharedPtr<FJsonObject>* QObj = nullptr;
