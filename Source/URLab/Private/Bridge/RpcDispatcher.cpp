@@ -21,6 +21,7 @@
 // CoACD (MIT), and libzmq (MPL 2.0). See ThirdPartyNotices.txt for details.
 
 #include "Bridge/RpcDispatcher.h"
+#include "Async/Future.h"
 #include "Bridge/OpRegistry.h"
 #include "Transport/ZmqRpcTransport.h"
 #include "Bridge/MsgpackHelpers.h"
@@ -1621,6 +1622,24 @@ TSharedPtr<FJsonObject> FURLabRpcDispatcher::BuildCamerasBlock(AAMjManager* Mana
 			continue;
 		}
 		UMjCamera* Cam = *Found;
+
+		// A camera that is not streaming (urlab.StreamAllCameras 0) starts now, on the game thread: it
+		// creates its render target and captures once, so a sync request below reads a fresh frame; a
+		// latest request gets frames from the next ticks on.
+		if (!Cam->IsStreamingActive())
+		{
+			// a shared promise, not a pooled event: a task that runs after the wait timed out still finds it
+			TSharedRef<TPromise<void>> OnDone = MakeShared<TPromise<void>>();
+			TFuture<void> OnFuture = OnDone->GetFuture();
+			TWeakObjectPtr<UMjCamera> WeakOn(Cam);
+			AsyncTask(ENamedThreads::GameThread, [WeakOn, OnDone]() {
+				if (UMjCamera* C = WeakOn.Get())
+					if (!C->IsStreamingActive())
+						C->SetStreamingEnabled(true);
+				OnDone->SetValue();
+			});
+			OnFuture.WaitFor(FTimespan::FromSeconds(2.0));
+		}
 
 		// Streaming auto-enables in UMjCamera::BeginPlay via
 		// UMjNetworkManager::RegisterCamera (bEnableAllCameras=true by

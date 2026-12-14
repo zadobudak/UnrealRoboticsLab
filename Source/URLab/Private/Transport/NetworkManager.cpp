@@ -24,6 +24,14 @@
 #include "MuJoCo/Core/AMjManager.h"
 #include "MuJoCo/Components/Sensors/MjCamera.h"
 #include "Utils/URLabLogging.h"
+#include "HAL/IConsoleManager.h"
+
+// urlab.StreamAllCameras: 1 (upstream default) every UMjCamera streams from BeginPlay (renders each frame and
+// broadcasts over ZMQ/SHM, read or not); 0 a camera starts streaming only when a client asks for it
+// (step include_cameras, or SetStreamingEnabled). Each idle 1280x720 camera costs about 5 ms of GPU per frame.
+static TAutoConsoleVariable<int32> CVarURLabStreamAllCameras(
+	TEXT("urlab.StreamAllCameras"), 1,
+	TEXT("1: every MuJoCo camera streams from BeginPlay (upstream); 0: only cameras a client asks for (include_cameras)."));
 
 UMjNetworkManager::UMjNetworkManager()
 {
@@ -57,7 +65,10 @@ void UMjNetworkManager::RegisterCamera(UMjCamera* Cam)
 	FScopeLock Lock(&CameraMutex);
 	ActiveCameras.AddUnique(Cam);
 
-	// Sync newly registered camera to the current global toggle state
+	// Sync newly registered camera to the current global toggle state (urlab.StreamAllCameras 0: leave it
+	// dormant until a client asks for it)
+	if (CVarURLabStreamAllCameras.GetValueOnAnyThread() == 0)
+		return;
 	Cam->bEnableZmqBroadcast = bEnableAllCameras;
 	Cam->bEnableShmBroadcast = bEnableAllCameras;
 	Cam->SetStreamingEnabled(bEnableAllCameras);

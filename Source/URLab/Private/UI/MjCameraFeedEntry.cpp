@@ -30,6 +30,7 @@
 #include "Materials/Material.h"
 #include "Styling/SlateTypes.h"
 #include "Fonts/SlateFontInfo.h"
+#include "HAL/IConsoleManager.h"
 
 void UMjCameraFeedEntry::BindToCamera(UMjCamera* InCamera)
 {
@@ -37,7 +38,12 @@ void UMjCameraFeedEntry::BindToCamera(UMjCamera* InCamera)
 		return;
 	BoundCamera = InCamera;
 
-	InCamera->SetStreamingEnabled(true);
+	// urlab.StreamAllCameras 0: the feed does not start a camera (each one renders every frame); it shows
+	// the camera once a client streams it (UpdateFeed attaches the brush when the render target appears)
+	static const IConsoleVariable* StreamAll = IConsoleManager::Get().FindConsoleVariable(TEXT("urlab.StreamAllCameras"));
+	bStartedStreaming = !StreamAll || StreamAll->GetInt() != 0;
+	if (bStartedStreaming)
+		InCamera->SetStreamingEnabled(true);
 
 	if (CameraNameText)
 	{
@@ -153,7 +159,8 @@ void UMjCameraFeedEntry::UnbindCamera()
 {
 	if (BoundCamera)
 	{
-		BoundCamera->SetStreamingEnabled(false);
+		if (bStartedStreaming)   // only what this feed started: not a stream a client asked for
+			BoundCamera->SetStreamingEnabled(false);
 		BoundCamera = nullptr;
 	}
 	FeedMID = nullptr;

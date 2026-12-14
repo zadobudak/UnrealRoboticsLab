@@ -100,6 +100,9 @@ private:
 	UPROPERTY()
 	UMjCamera* BoundCamera = nullptr;
 
+	/** BindToCamera started the camera's streaming (urlab.StreamAllCameras 1), so UnbindCamera stops it. */
+	bool bStartedStreaming = false;
+
 	UPROPERTY()
 	UMaterialInstanceDynamic* FeedMID = nullptr;
 
